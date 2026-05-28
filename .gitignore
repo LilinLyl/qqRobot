@@ -1,0 +1,35 @@
+# ===== Maven =====
+target/
+*.jar
+*.war
+
+# ===== IDE =====
+.idea/
+*.iml
+.vscode/
+.eclipse/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ===== Sensitive (credentials, tokens, passwords) =====
+watchdog.ps1
+watchdog.log
+beacon_report.log
+*.log
+
+# ===== NapCatQQ (pre-built binary, download separately) =====
+NapCat.Shell.Windows.OneKey/
+NapCat.Shell.Windows.OneKey.zip
+napcat.sh
+
+# ===== Claude =====
+.claude/settings.local.json
+
+# ===== Temp =====
+*.tmp
+*.bak
+*.swp
+*~

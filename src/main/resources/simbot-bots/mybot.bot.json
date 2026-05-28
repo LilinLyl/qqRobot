@@ -1,0 +1,12 @@
+{
+  "component": "simbot.onebot11",
+  "authorization": {
+    "botUniqueId": "730658428",
+    "apiServerHost": "http://127.0.0.1:3000",
+    "eventServerHost": "ws://127.0.0.1:3001"
+  },
+  "config": {
+    "wsConnectMaxRetryTimes": 2147483647,
+    "wsConnectRetryDelayMillis": 3500
+  }
+}

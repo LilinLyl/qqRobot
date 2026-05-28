@@ -1,0 +1,42 @@
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/qq_robot?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai
+    username: root
+    password: "1234"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+server:
+  port: 0
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      continue-on-error: true
+
+mybatis:
+  mapper-locations: classpath:mybatis/*.xml
+  type-aliases-package: com.qqrobot.model
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+logging:
+  level:
+    com.qqrobot: DEBUG
+
+# ========== 应用自定义配置 ==========
+app:
+  # hyw群号（数据源群，只监听不回复）
+  source-group-id: "1075341504"
+  # 小群号（服务群，响应查询指令）
+  service-group-id: "390076768"
+  # hyw群播报机器人的QQ号
+  target-bot-qq: "3200511676"
+  # 机器人自己的QQ号（防止自回复）
+  bot-qq: "730658428"
+
+# ========== Tess4J OCR 配置 ==========
+tess4j:
+  # Tesseract安装路径，Windows默认路径
+  datapath: C:/Program Files/Tesseract-OCR/tessdata
+  language: chi_sim+eng

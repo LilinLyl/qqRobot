@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.qqrobot.mapper.GameRecordMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO t_game_record (group_id, player_qq, player_name, placement, score, raw_chat, game_time)
+        VALUES (#{groupId}, #{playerQq}, #{playerName}, #{placement}, #{score}, #{rawChat}, #{gameTime})
+    </insert>
+
+    <insert id="batchInsert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO t_game_record (group_id, player_qq, player_name, placement, score, raw_chat, game_time)
+        VALUES
+        <foreach collection="records" item="r" separator=",">
+            (#{r.groupId}, #{r.playerQq}, #{r.playerName}, #{r.placement}, #{r.score}, #{r.rawChat}, #{r.gameTime})
+        </foreach>
+    </insert>
+
+    <select id="selectByPlayerAndDate" resultType="com.qqrobot.model.GameRecordDO">
+        SELECT * FROM t_game_record
+        WHERE player_qq = #{playerQq}
+          AND game_time >= #{startTime}
+          AND game_time &lt; #{endTime}
+        ORDER BY game_time DESC
+    </select>
+
+    <select id="selectTodayByPlayer" resultType="com.qqrobot.model.GameRecordDO">
+        SELECT * FROM t_game_record
+        WHERE player_qq = #{playerQq}
+          AND game_time >= #{startTime}
+          AND game_time &lt; #{endTime}
+        ORDER BY game_time DESC
+    </select>
+
+    <select id="selectTodayByPlayerName" resultType="com.qqrobot.model.GameRecordDO">
+        SELECT * FROM t_game_record
+        WHERE player_name = #{playerName}
+          AND game_time >= #{startTime}
+          AND game_time &lt; #{endTime}
+        ORDER BY game_time DESC
+    </select>
+
+</mapper>
