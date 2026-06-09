@@ -19,6 +19,7 @@ public class GameRecordDO {
     private Integer placement;
     private Integer score;
     private String rawChat;
+    private String rawHash;
     private LocalDateTime gameTime;
     private LocalDateTime createTime;
 }

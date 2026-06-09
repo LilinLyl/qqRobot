@@ -17,19 +17,27 @@ public interface GameRecordMapper {
     /** 按玩家QQ + 日期范围查询 */
     List<GameRecordDO> selectByPlayerAndDate(
             @Param("playerQq") String playerQq,
+            @Param("playerNames") List<String> playerNames,
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime
     );
 
-    /** 统计某玩家今天的各顺位次数、总得点等原始数据 */
-    List<GameRecordDO> selectTodayByPlayer(
-            @Param("playerQq") String playerQq,
+    /** 按玩家名 + 日期范围查询 */
+    List<GameRecordDO> selectByPlayerNameAndDate(
+            @Param("playerName") String playerName,
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime
     );
-    /** 按玩家名 + 日期范围查询 (查询xxx命令) */
-    List<GameRecordDO> selectTodayByPlayerName(
-            @Param("playerName") String playerName,
+
+    /** 查询某玩家最近N条记录 */
+    List<GameRecordDO> selectRecentByPlayer(
+            @Param("playerQq") String playerQq,
+            @Param("playerNames") List<String> playerNames,
+            @Param("limit") int limit
+    );
+
+    /** 查询日期范围内全部记录，用于排行榜 */
+    List<GameRecordDO> selectByDateRange(
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime
     );

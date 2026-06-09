@@ -48,8 +48,12 @@ public class HywGroupListener {
                 return;
             }
 
-            gameRecordService.saveGameResult(result);
-            log.info("已落库 {} 条玩家记录", result.getPlayers().size());
+            int count = gameRecordService.saveGameResult(result);
+            if (count == 0) {
+                log.info("对局消息已存在或未插入新记录");
+            } else {
+                log.info("已落库 {} 条玩家记录", count);
+            }
 
         } catch (Exception e) {
             log.error("hyw群消息处理异常", e);

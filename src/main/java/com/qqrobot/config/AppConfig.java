@@ -4,8 +4,6 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-
 @Data
 @Component
 @ConfigurationProperties(prefix = "app")
@@ -18,4 +16,18 @@ public class AppConfig {
     private String targetBotQq;
     /** 机器人自己的QQ号（跳过自己的消息防止自回复） */
     private String botQq;
+    /** NapCat OneBot HTTP API地址，用于定时推送和图片消息 */
+    private String onebotApiServerHost = "http://127.0.0.1:3000";
+    /** 定时日报/周报配置 */
+    private Report report = new Report();
+
+    @Data
+    public static class Report {
+        /** 是否启用定时推送 */
+        private boolean enabled = true;
+        /** 每日推送cron，默认每天23:55 */
+        private String dailyCron = "0 55 23 * * ?";
+        /** 每周推送cron，默认每周日23:58 */
+        private String weeklyCron = "0 58 23 ? * SUN";
+    }
 }

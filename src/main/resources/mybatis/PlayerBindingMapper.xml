@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.qqrobot.mapper.PlayerBindingMapper">
+
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        INSERT IGNORE INTO t_player_binding (player_qq, player_name)
+        VALUES (#{playerQq}, #{playerName})
+    </insert>
+
+    <delete id="deleteByQqAndName">
+        DELETE FROM t_player_binding
+        WHERE player_qq = #{playerQq}
+          AND player_name = #{playerName}
+    </delete>
+
+    <delete id="deleteByQq">
+        DELETE FROM t_player_binding
+        WHERE player_qq = #{playerQq}
+    </delete>
+
+    <select id="selectByPlayerName" resultType="com.qqrobot.model.PlayerBindingDO">
+        SELECT * FROM t_player_binding
+        WHERE player_name = #{playerName}
+        LIMIT 1
+    </select>
+
+    <select id="selectByQq" resultType="com.qqrobot.model.PlayerBindingDO">
+        SELECT * FROM t_player_binding
+        WHERE player_qq = #{playerQq}
+        ORDER BY create_time ASC, id ASC
+    </select>
+
+    <select id="selectAll" resultType="com.qqrobot.model.PlayerBindingDO">
+        SELECT * FROM t_player_binding
+        ORDER BY player_qq ASC, create_time ASC, id ASC
+    </select>
+
+</mapper>
