@@ -1,8 +1,13 @@
 package com.qqrobot.service;
 
 import com.qqrobot.config.AppConfig;
+import com.qqrobot.util.MessageSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -19,9 +24,15 @@ public class OneBotMessageSender {
     private final AppConfig config;
     private final RestTemplate restTemplate;
 
+    private static final int CONNECT_TIMEOUT_MILLIS = 3000;
+    private static final int READ_TIMEOUT_MILLIS = 10000;
+
     public OneBotMessageSender(AppConfig config) {
         this.config = config;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
+        requestFactory.setReadTimeout(READ_TIMEOUT_MILLIS);
+        this.restTemplate = new RestTemplate(requestFactory);
     }
 
     public boolean sendGroupText(String groupId, String message) {
@@ -33,8 +44,14 @@ public class OneBotMessageSender {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("group_id", groupId);
-            body.put("message", message);
-            restTemplate.postForObject(apiUrl("/send_group_msg"), body, String.class);
+            body.put("message", MessageSanitizer.sanitize(message));
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            String token = config.getOnebotApiToken();
+            if (token != null && !token.trim().isEmpty()) {
+                headers.setBearerAuth(token.trim());
+            }
+            restTemplate.postForObject(apiUrl("/send_group_msg"), new HttpEntity<>(body, headers), String.class);
             return true;
         } catch (RestClientException e) {
             log.error("发送群文本消息失败, groupId={}, apiHost={}", groupId, config.getOnebotApiServerHost(), e);

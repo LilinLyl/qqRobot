@@ -27,6 +27,3 @@ CREATE TABLE IF NOT EXISTS t_player_binding (
     UNIQUE KEY uk_player_qq_name (player_qq, player_name),
     INDEX idx_player_qq (player_qq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-ALTER TABLE t_game_record ADD COLUMN raw_hash VARCHAR(64) DEFAULT NULL COMMENT '原始消息hash，用于防重复';
-ALTER TABLE t_game_record ADD UNIQUE KEY uk_raw_hash_player (raw_hash, player_name, placement);

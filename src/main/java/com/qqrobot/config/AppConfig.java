@@ -18,6 +18,8 @@ public class AppConfig {
     private String botQq;
     /** NapCat OneBot HTTP API地址，用于定时推送和图片消息 */
     private String onebotApiServerHost = "http://127.0.0.1:3000";
+    /** NapCat OneBot HTTP API access token，未配置时不携带鉴权头 */
+    private String onebotApiToken = "";
     /** 定时日报/周报配置 */
     private Report report = new Report();
 

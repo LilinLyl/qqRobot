@@ -10,6 +10,7 @@ import com.qqrobot.service.PlayerBindingService;
 import com.qqrobot.service.ReportMessageService;
 import com.qqrobot.service.StatCardService;
 import com.qqrobot.service.StatisticsService;
+import com.qqrobot.util.MessageSanitizer;
 import love.forte.simbot.component.onebot.v11.core.event.message.OneBotGroupMessageEvent;
 import love.forte.simbot.quantcat.common.annotations.Listener;
 import org.slf4j.Logger;
@@ -94,11 +95,11 @@ public class ServiceGroupListener {
 
             String reply = handleCommand(groupId, senderId, message.substring(1).trim());
             if (reply != null && !reply.isBlank()) {
-                event.replyAsync(reply);
+                event.replyAsync(MessageSanitizer.sanitize(reply));
             }
         } catch (Exception e) {
             log.error("小群消息处理异常", e);
-            event.replyAsync(helpWithError("指令处理异常，请稍后重试"));
+            event.replyAsync(MessageSanitizer.sanitize(helpWithError("指令处理异常，请稍后重试")));
         }
     }
 

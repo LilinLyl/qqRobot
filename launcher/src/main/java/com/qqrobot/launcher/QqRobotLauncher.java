@@ -9,7 +9,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
@@ -26,6 +26,8 @@ import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -33,6 +35,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.Writer;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
@@ -47,8 +50,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -70,6 +78,7 @@ public class QqRobotLauncher {
     private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final Pattern ANSI_PATTERN = Pattern.compile("\u001B\\[[0-9;]*[A-Za-z]");
     private static final Pattern NAPCAT_WEB_UI_PATTERN = Pattern.compile("WebUi User Panel Url:\\s*(https?://\\S+)");
+    private static final int MIN_BACKEND_JAVA_MAJOR = 17;
 
     private final Path dataHome;
     private final Path configDir;
@@ -78,6 +87,7 @@ public class QqRobotLauncher {
     private final Path settingsFile;
     private final Path backendJar;
     private final Path bundledNapCatZip;
+    private final ScheduledExecutorService healthExecutor;
 
     private JFrame frame;
     private JTextField napcatPathField;
@@ -92,10 +102,13 @@ public class QqRobotLauncher {
     private JPasswordField dbPasswordField;
     private JTextField napcatApiPortField;
     private JTextField napcatEventPortField;
+    private JPasswordField onebotApiTokenField;
     private JTextField backendPortField;
     private JTextField napcatWebUiField;
     private JLabel napcatStatusLabel;
+    private JLabel napcatApiStatusLabel;
     private JLabel backendStatusLabel;
+    private JLabel backendPortStatusLabel;
     private JTextArea logArea;
     private JButton saveButton;
     private JButton startButton;
@@ -104,7 +117,7 @@ public class QqRobotLauncher {
     private volatile Process napcatProcess;
     private volatile Process backendProcess;
     private SwingWorker<Void, String> startWorker;
-    private javax.swing.Timer statusTimer;
+    private ScheduledFuture<?> statusTask;
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
@@ -125,6 +138,11 @@ public class QqRobotLauncher {
         this.settingsFile = configDir.resolve("launcher.properties");
         this.backendJar = resolveBackendJar();
         this.bundledNapCatZip = resolveBundledNapCatZip();
+        this.healthExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "runtime-health-monitor");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     private void showWindow() {
@@ -133,6 +151,12 @@ public class QqRobotLauncher {
         frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
         frame.setMinimumSize(new Dimension(820, 560));
         frame.setContentPane(createContent(settings));
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                stopStatusMonitor();
+            }
+        });
         frame.setSize(new Dimension(1080, 760));
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
@@ -141,9 +165,7 @@ public class QqRobotLauncher {
         if (Files.isRegularFile(bundledNapCatZip)) {
             appendLog("检测到内置 NapCat 安装包: " + bundledNapCatZip);
         }
-        updateRuntimeStatus();
-        statusTimer = new javax.swing.Timer(5000, event -> updateRuntimeStatus());
-        statusTimer.start();
+        startStatusMonitor();
     }
 
     private JPanel createContent(Settings settings) {
@@ -172,9 +194,6 @@ public class QqRobotLauncher {
         gbc.gridy++;
         gbc.insets = new Insets(12, 0, 0, 12);
         form.add(createDatabaseCard(settings), gbc);
-        gbc.gridx = 1;
-        gbc.insets = new Insets(12, 12, 0, 0);
-        form.add(createRuntimeCard(settings), gbc);
 
         JScrollPane formScroll = new JScrollPane(form);
         formScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -182,12 +201,16 @@ public class QqRobotLauncher {
         formScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         formScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, formScroll, createLogPanel());
-        splitPane.setResizeWeight(0.58);
-        splitPane.setBorder(BorderFactory.createEmptyBorder());
-        splitPane.setDividerSize(8);
-        splitPane.setOpaque(false);
-        main.add(splitPane, BorderLayout.CENTER);
+        JPanel monitor = new JPanel(new BorderLayout(0, 12));
+        monitor.setOpaque(false);
+        monitor.add(createRuntimeCard(settings), BorderLayout.NORTH);
+        monitor.add(createLogPanel(), BorderLayout.CENTER);
+
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 14));
+        tabs.addTab("配置", formScroll);
+        tabs.addTab("运行监控", monitor);
+        main.add(tabs, BorderLayout.CENTER);
         root.add(main, BorderLayout.CENTER);
         root.add(createActionBar(), BorderLayout.SOUTH);
         return root;
@@ -230,6 +253,10 @@ public class QqRobotLauncher {
         napcatEventPortField = textField(String.valueOf(settings.napcatEventPort));
         addField(card, 2, "HTTP 端口", napcatApiPortField);
         addField(card, 3, "WS 端口", napcatEventPortField);
+
+        onebotApiTokenField = new JPasswordField(settings.onebotApiToken);
+        styleTextField(onebotApiTokenField);
+        addField(card, 4, "HTTP Token", onebotApiTokenField);
 
         return card;
     }
@@ -280,15 +307,18 @@ public class QqRobotLauncher {
         openWebUiButton.addActionListener(event -> openNapCatWebUi());
         addFieldWithButton(card, 1, "NapCat WebUI", napcatWebUiField, openWebUiButton);
 
-        napcatStatusLabel = statusLabel("NapCat: 未检测");
-        backendStatusLabel = statusLabel("后端: 未检测");
-        addStatus(card, 2, napcatStatusLabel, backendStatusLabel);
+        napcatStatusLabel = statusLabel("NapCat WS: 未检测");
+        napcatApiStatusLabel = statusLabel("NapCat HTTP: 未检测");
+        backendStatusLabel = statusLabel("后端进程: 未检测");
+        backendPortStatusLabel = statusLabel("后端端口: 未检测");
+        addStatus(card, 2, napcatStatusLabel, napcatApiStatusLabel);
+        addStatus(card, 3, backendStatusLabel, backendPortStatusLabel);
 
         JLabel pathLabel = new JLabel("运行数据: " + dataHome);
         pathLabel.setForeground(MUTED);
         pathLabel.setFont(new Font("Microsoft YaHei UI", Font.PLAIN, 12));
         GridBagConstraints gbc = baseGbc();
-        gbc.gridy = 4;
+        gbc.gridy = 5;
         gbc.gridwidth = 4;
         gbc.insets = new Insets(10, 6, 0, 6);
         card.add(pathLabel, gbc);
@@ -540,6 +570,7 @@ public class QqRobotLauncher {
             settings.dbPassword = properties.getProperty("db.password", settings.dbPassword);
             settings.napcatApiPort = parseInt(properties.getProperty("napcat.api.port"), settings.napcatApiPort, false);
             settings.napcatEventPort = parseInt(properties.getProperty("napcat.event.port"), settings.napcatEventPort, false);
+            settings.onebotApiToken = properties.getProperty("onebot.api.token", settings.onebotApiToken);
             settings.backendPort = parseInt(properties.getProperty("backend.port"), settings.backendPort, true);
         } catch (Exception e) {
             showError("读取配置失败，将使用默认配置。", e);
@@ -726,6 +757,7 @@ public class QqRobotLauncher {
         builder.directory(dataHome.toFile());
         builder.redirectErrorStream(true);
 
+        sink.log("使用 Java 运行后端: " + javaExe);
         sink.log("正在启动 Java 后端，日志: " + logFile);
         backendProcess = builder.start();
         pumpProcessOutput(backendProcess, "后端", logFile);
@@ -861,6 +893,7 @@ public class QqRobotLauncher {
         settings.dbPassword = new String(dbPasswordField.getPassword());
         settings.napcatApiPort = parsePort(napcatApiPortField, "HTTP 端口", false);
         settings.napcatEventPort = parsePort(napcatEventPortField, "WS 端口", false);
+        settings.onebotApiToken = new String(onebotApiTokenField.getPassword()).trim();
         settings.backendPort = parsePort(backendPortField, "后端端口", true);
 
         if (requireRuntimeFiles) {
@@ -887,6 +920,7 @@ public class QqRobotLauncher {
         properties.setProperty("db.password", settings.dbPassword);
         properties.setProperty("napcat.api.port", String.valueOf(settings.napcatApiPort));
         properties.setProperty("napcat.event.port", String.valueOf(settings.napcatEventPort));
+        properties.setProperty("onebot.api.token", settings.onebotApiToken);
         properties.setProperty("backend.port", String.valueOf(settings.backendPort));
         try (Writer writer = Files.newBufferedWriter(settingsFile, StandardCharsets.UTF_8)) {
             properties.store(writer, "QQ Robot launcher settings");
@@ -947,6 +981,7 @@ public class QqRobotLauncher {
                 + "  target-bot-qq: " + yamlQuoted(settings.targetBotQq) + "\n"
                 + "  bot-qq: " + yamlQuoted(settings.botQq) + "\n"
                 + "  onebot-api-server-host: " + yamlQuoted("http://127.0.0.1:" + settings.napcatApiPort) + "\n"
+                + "  onebot-api-token: " + yamlQuoted(settings.onebotApiToken) + "\n"
                 + "  report:\n"
                 + "    enabled: true\n"
                 + "    daily-cron: " + yamlQuoted("0 55 23 * * ?") + "\n"
@@ -1202,21 +1237,160 @@ public class QqRobotLauncher {
         }
     }
 
-    private void updateRuntimeStatus() {
-        if (napcatStatusLabel == null || backendStatusLabel == null) {
+    private void startStatusMonitor() {
+        if (statusTask != null && !statusTask.isDone()) {
             return;
         }
-        int napcatPort = parseInt(napcatEventPortField.getText(), 3001, false);
-        int backendPort = parseInt(backendPortField.getText(), 0, true);
-        setStatus(napcatStatusLabel, "NapCat WS: " + (portOpen(napcatPort, 300) ? "运行中" : "未连接"),
-                portOpen(napcatPort, 300) ? OK : WARN);
+        statusTask = healthExecutor.scheduleWithFixedDelay(this::refreshRuntimeStatus, 0, 5, TimeUnit.SECONDS);
+    }
 
-        boolean backendAlive = backendProcess != null && backendProcess.isAlive();
-        boolean backendPortOpen = backendPort > 0 && portOpen(backendPort, 300);
-        if (backendAlive || backendPortOpen) {
-            setStatus(backendStatusLabel, "后端: 运行中", OK);
+    private void stopStatusMonitor() {
+        if (statusTask != null) {
+            statusTask.cancel(true);
+        }
+        healthExecutor.shutdownNow();
+    }
+
+    private void updateRuntimeStatus() {
+        if (!healthExecutor.isShutdown()) {
+            healthExecutor.execute(this::refreshRuntimeStatus);
+        }
+    }
+
+    private void refreshRuntimeStatus() {
+        try {
+            if (napcatStatusLabel == null || napcatApiStatusLabel == null
+                    || backendStatusLabel == null || backendPortStatusLabel == null) {
+                return;
+            }
+            RuntimeProbeInput input = readRuntimeProbeInput();
+            RuntimeProbeResult result = probeRuntimeStatus(input);
+            SwingUtilities.invokeLater(() -> applyRuntimeStatus(result));
+        } catch (Exception e) {
+            SwingUtilities.invokeLater(() -> {
+                if (napcatApiStatusLabel != null) {
+                    setStatus(napcatApiStatusLabel, "健康检查异常", WARN);
+                }
+            });
+        }
+    }
+
+    private RuntimeProbeInput readRuntimeProbeInput() {
+        final RuntimeProbeInput[] holder = new RuntimeProbeInput[1];
+        Runnable reader = () -> holder[0] = new RuntimeProbeInput(
+                parseInt(napcatApiPortField.getText(), 3000, false),
+                parseInt(napcatEventPortField.getText(), 3001, false),
+                parseInt(backendPortField.getText(), 0, true),
+                onebotApiTokenField == null ? "" : new String(onebotApiTokenField.getPassword()).trim()
+        );
+        if (SwingUtilities.isEventDispatchThread()) {
+            reader.run();
         } else {
-            setStatus(backendStatusLabel, "后端: 未检测", MUTED);
+            try {
+                SwingUtilities.invokeAndWait(reader);
+            } catch (Exception e) {
+                return new RuntimeProbeInput(3000, 3001, 0, "");
+            }
+        }
+        return holder[0];
+    }
+
+    private RuntimeProbeResult probeRuntimeStatus(RuntimeProbeInput input) {
+        boolean napcatWsOpen = input.napcatEventPort > 0 && portOpen(input.napcatEventPort, 300);
+        HttpProbeResult napcatHttp = input.napcatApiPort > 0
+                ? probeNapCatHttpApi(input.napcatApiPort, input.onebotApiToken)
+                : HttpProbeResult.failed("端口无效", -1);
+        boolean backendAlive = backendProcess != null && backendProcess.isAlive();
+        String backendPid = backendAlive ? resolveProcessPid(backendProcess) : "";
+        boolean backendPortOpen = input.backendPort > 0 && portOpen(input.backendPort, 300);
+        return new RuntimeProbeResult(
+                napcatWsOpen,
+                napcatHttp,
+                backendAlive,
+                backendPid,
+                input.backendPort,
+                backendPortOpen
+        );
+    }
+
+    private HttpProbeResult probeNapCatHttpApi(int port, String token) {
+        long startNanos = System.nanoTime();
+        HttpURLConnection connection = null;
+        try {
+            URI uri = new URI("http", null, "127.0.0.1", port, "/get_status", null, null);
+            connection = (HttpURLConnection) uri.toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(1500);
+            connection.setReadTimeout(3000);
+            connection.setRequestProperty("Accept", "application/json");
+            if (token != null && !token.trim().isEmpty()) {
+                connection.setRequestProperty("Authorization", "Bearer " + token.trim());
+            }
+            int status = connection.getResponseCode();
+            closeQuietly(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            if (status >= 200 && status < 300) {
+                return HttpProbeResult.ok(elapsedMillis);
+            }
+            return HttpProbeResult.failed("HTTP " + status, elapsedMillis);
+        } catch (Exception e) {
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return HttpProbeResult.failed(message, elapsedMillis);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private void closeQuietly(InputStream stream) {
+        if (stream == null) {
+            return;
+        }
+        try {
+            stream.close();
+        } catch (IOException ignored) {
+            // Ignore close failures during lightweight health checks.
+        }
+    }
+
+    private void applyRuntimeStatus(RuntimeProbeResult result) {
+        setStatus(napcatStatusLabel,
+                "NapCat WS: " + (result.napcatWsOpen ? "运行中" : "未连接"),
+                result.napcatWsOpen ? OK : WARN);
+
+        if (result.napcatHttp.ok) {
+            setStatus(napcatApiStatusLabel, "NapCat HTTP: 正常 " + result.napcatHttp.elapsedMillis + "ms", OK);
+        } else {
+            String detail = result.napcatHttp.message == null || result.napcatHttp.message.isEmpty()
+                    ? "未连接"
+                    : result.napcatHttp.message;
+            setStatus(napcatApiStatusLabel, "NapCat HTTP: " + detail, WARN);
+        }
+
+        if (result.backendAlive) {
+            String pid = result.backendPid.isEmpty() ? "" : " PID " + result.backendPid;
+            setStatus(backendStatusLabel, "后端进程: 运行中" + pid, OK);
+        } else {
+            setStatus(backendStatusLabel, "后端进程: 未启动", MUTED);
+        }
+
+        if (result.backendPort <= 0) {
+            setStatus(backendPortStatusLabel, "后端端口: 自动分配", MUTED);
+        } else {
+            setStatus(backendPortStatusLabel,
+                    "后端端口 " + result.backendPort + ": " + (result.backendPortOpen ? "可用" : "未连接"),
+                    result.backendPortOpen ? OK : WARN);
+        }
+    }
+
+    private String resolveProcessPid(Process process) {
+        try {
+            Object pid = Process.class.getMethod("pid").invoke(process);
+            return String.valueOf(pid);
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -1354,13 +1528,192 @@ public class QqRobotLauncher {
                 .replace("\n", "\\n") + "\"";
     }
 
-    private String resolveJavaExecutable() {
-        Path javaHome = Paths.get(System.getProperty("java.home", ""));
-        Path javaExe = javaHome.resolve("bin").resolve("java.exe");
-        if (Files.isRegularFile(javaExe)) {
-            return javaExe.toString();
+    private String resolveJavaExecutable() throws IOException {
+        JdkRuntime explicit = resolveConfiguredJava(System.getProperty("QQROBOT_JAVA"), "系统属性 QQROBOT_JAVA");
+        if (isQualifiedJava(explicit)) {
+            return explicit.javaExe.toString();
         }
-        return "java";
+
+        explicit = resolveConfiguredJava(System.getenv("QQROBOT_JAVA"), "环境变量 QQROBOT_JAVA");
+        if (isQualifiedJava(explicit)) {
+            return explicit.javaExe.toString();
+        }
+
+        JdkRuntime current = resolveJavaHome(Paths.get(System.getProperty("java.home", "")), "当前启动器 java.home");
+        if (isQualifiedJava(current)) {
+            return current.javaExe.toString();
+        }
+
+        JdkRuntime javaHome = resolveConfiguredJava(System.getenv("JAVA_HOME"), "环境变量 JAVA_HOME");
+        if (isQualifiedJava(javaHome)) {
+            return javaHome.javaExe.toString();
+        }
+
+        JdkRuntime scanned = scanJavaRuntimes().stream()
+                .filter(this::isQualifiedJava)
+                .max(this::compareJavaRuntime)
+                .orElse(null);
+        if (scanned != null) {
+            return scanned.javaExe.toString();
+        }
+
+        throw new IOException("未找到 Java 17+ 运行时，后端需要 JDK 21/Java 17 以上。"
+                + "请安装 JDK 21，或设置 QQROBOT_JAVA 指向 java.exe/JDK 目录。"
+                + " 当前 java.home=" + System.getProperty("java.home")
+                + ", JAVA_HOME=" + System.getenv("JAVA_HOME"));
+    }
+
+    private boolean isQualifiedJava(JdkRuntime runtime) {
+        return runtime != null && runtime.major >= MIN_BACKEND_JAVA_MAJOR && Files.isRegularFile(runtime.javaExe);
+    }
+
+    private JdkRuntime resolveConfiguredJava(String value, String source) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        Path path = Paths.get(value.trim()).toAbsolutePath().normalize();
+        if (Files.isRegularFile(path)) {
+            Path bin = path.getParent();
+            Path home = bin == null ? null : bin.getParent();
+            return home == null ? null : resolveJavaHome(home, source);
+        }
+        return resolveJavaHome(path, source);
+    }
+
+    private JdkRuntime resolveJavaHome(Path home, String source) {
+        if (home == null) {
+            return null;
+        }
+        Path normalized = home.toAbsolutePath().normalize();
+        Path javaExe = normalized.resolve("bin").resolve("java.exe");
+        if (!Files.isRegularFile(javaExe)) {
+            return null;
+        }
+        String version = readJavaVersion(normalized);
+        int major = parseJavaMajor(version);
+        if (major <= 0) {
+            return null;
+        }
+        return new JdkRuntime(normalized, javaExe, version, major, source);
+    }
+
+    private List<JdkRuntime> scanJavaRuntimes() {
+        Set<Path> candidates = new LinkedHashSet<>();
+        addJavaRootCandidates(candidates, Paths.get(System.getProperty("user.home", ""), ".jdks"));
+        addJavaRootCandidates(candidates, Paths.get("C:\\Program Files\\Java"));
+        addJavaRootCandidates(candidates, Paths.get("C:\\Program Files\\Eclipse Adoptium"));
+        addJavaRootCandidates(candidates, Paths.get("C:\\Program Files\\Microsoft"));
+
+        List<JdkRuntime> runtimes = new ArrayList<>();
+        for (Path candidate : candidates) {
+            JdkRuntime runtime = resolveJavaHome(candidate, "扫描目录");
+            if (runtime != null) {
+                runtimes.add(runtime);
+            }
+        }
+        return runtimes;
+    }
+
+    private void addJavaRootCandidates(Set<Path> candidates, Path root) {
+        if (root == null || !Files.isDirectory(root)) {
+            return;
+        }
+        candidates.add(root.toAbsolutePath().normalize());
+        try (Stream<Path> children = Files.list(root)) {
+            children.filter(Files::isDirectory)
+                    .map(path -> path.toAbsolutePath().normalize())
+                    .forEach(candidates::add);
+        } catch (IOException ignored) {
+            // Ignore unreadable installation roots and continue scanning the rest.
+        }
+    }
+
+    private String readJavaVersion(Path javaHome) {
+        Path release = javaHome.resolve("release");
+        if (!Files.isRegularFile(release) && javaHome.getParent() != null) {
+            release = javaHome.getParent().resolve("release");
+        }
+        if (!Files.isRegularFile(release)) {
+            return "";
+        }
+        try {
+            for (String line : Files.readAllLines(release, StandardCharsets.UTF_8)) {
+                if (line.startsWith("JAVA_VERSION=")) {
+                    return line.substring("JAVA_VERSION=".length()).replace("\"", "").trim();
+                }
+            }
+        } catch (IOException ignored) {
+            return "";
+        }
+        return "";
+    }
+
+    private int parseJavaMajor(String version) {
+        if (version == null || version.trim().isEmpty()) {
+            return -1;
+        }
+        String cleaned = version.trim();
+        if (cleaned.startsWith("1.")) {
+            return parseLeadingInt(cleaned.substring(2));
+        }
+        return parseLeadingInt(cleaned);
+    }
+
+    private int parseLeadingInt(String value) {
+        int end = 0;
+        while (end < value.length() && Character.isDigit(value.charAt(end))) {
+            end++;
+        }
+        if (end == 0) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(value.substring(0, end));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private int compareJavaRuntime(JdkRuntime left, JdkRuntime right) {
+        int versionCompare = compareVersion(left.version, right.version);
+        if (versionCompare != 0) {
+            return versionCompare;
+        }
+        return left.home.toString().compareToIgnoreCase(right.home.toString());
+    }
+
+    private int compareVersion(String left, String right) {
+        int[] leftParts = parseVersionParts(left);
+        int[] rightParts = parseVersionParts(right);
+        for (int i = 0; i < leftParts.length; i++) {
+            int compare = Integer.compare(leftParts[i], rightParts[i]);
+            if (compare != 0) {
+                return compare;
+            }
+        }
+        return 0;
+    }
+
+    private int[] parseVersionParts(String version) {
+        int[] parts = new int[] {0, 0, 0, 0};
+        if (version == null) {
+            return parts;
+        }
+        Matcher matcher = Pattern.compile("\\d+").matcher(version);
+        int index = 0;
+        while (matcher.find() && index < parts.length) {
+            try {
+                parts[index] = Integer.parseInt(matcher.group());
+            } catch (NumberFormatException ignored) {
+                parts[index] = 0;
+            }
+            index++;
+        }
+        if (parts[0] == 1 && parts[1] > 0) {
+            parts[0] = parts[1];
+            parts[1] = 0;
+        }
+        return parts;
     }
 
     private Path resolveDataHome() {
@@ -1441,7 +1794,81 @@ public class QqRobotLauncher {
         private String dbPassword = "1234";
         private int napcatApiPort = 3000;
         private int napcatEventPort = 3001;
+        private String onebotApiToken = "";
         private int backendPort = 0;
+    }
+
+    private static final class RuntimeProbeInput {
+        private final int napcatApiPort;
+        private final int napcatEventPort;
+        private final int backendPort;
+        private final String onebotApiToken;
+
+        private RuntimeProbeInput(int napcatApiPort, int napcatEventPort, int backendPort, String onebotApiToken) {
+            this.napcatApiPort = napcatApiPort;
+            this.napcatEventPort = napcatEventPort;
+            this.backendPort = backendPort;
+            this.onebotApiToken = onebotApiToken;
+        }
+    }
+
+    private static final class RuntimeProbeResult {
+        private final boolean napcatWsOpen;
+        private final HttpProbeResult napcatHttp;
+        private final boolean backendAlive;
+        private final String backendPid;
+        private final int backendPort;
+        private final boolean backendPortOpen;
+
+        private RuntimeProbeResult(boolean napcatWsOpen,
+                                   HttpProbeResult napcatHttp,
+                                   boolean backendAlive,
+                                   String backendPid,
+                                   int backendPort,
+                                   boolean backendPortOpen) {
+            this.napcatWsOpen = napcatWsOpen;
+            this.napcatHttp = napcatHttp;
+            this.backendAlive = backendAlive;
+            this.backendPid = backendPid;
+            this.backendPort = backendPort;
+            this.backendPortOpen = backendPortOpen;
+        }
+    }
+
+    private static final class HttpProbeResult {
+        private final boolean ok;
+        private final long elapsedMillis;
+        private final String message;
+
+        private HttpProbeResult(boolean ok, long elapsedMillis, String message) {
+            this.ok = ok;
+            this.elapsedMillis = elapsedMillis;
+            this.message = message;
+        }
+
+        private static HttpProbeResult ok(long elapsedMillis) {
+            return new HttpProbeResult(true, elapsedMillis, "");
+        }
+
+        private static HttpProbeResult failed(String message, long elapsedMillis) {
+            return new HttpProbeResult(false, elapsedMillis, message);
+        }
+    }
+
+    private static final class JdkRuntime {
+        private final Path home;
+        private final Path javaExe;
+        private final String version;
+        private final int major;
+        private final String source;
+
+        private JdkRuntime(Path home, Path javaExe, String version, int major, String source) {
+            this.home = home;
+            this.javaExe = javaExe;
+            this.version = version;
+            this.major = major;
+            this.source = source;
+        }
     }
 
     private static final class NapCatPaths {

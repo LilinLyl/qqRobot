@@ -55,6 +55,101 @@ function Test-WixAvailable {
     return ($candle -and $light)
 }
 
+function Get-JdkMajorVersion {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$JavaHome
+    )
+
+    $release = Join-Path $JavaHome "release"
+    if (-not (Test-Path -LiteralPath $release)) {
+        return $null
+    }
+
+    $line = Get-Content -LiteralPath $release -ErrorAction SilentlyContinue |
+        Where-Object { $_ -like "JAVA_VERSION=*" } |
+        Select-Object -First 1
+    if (-not $line) {
+        return $null
+    }
+
+    $version = ($line -replace '^JAVA_VERSION=', '').Trim('"')
+    if ($version -like "1.*") {
+        $parts = $version.Split(".")
+        if ($parts.Count -ge 2) {
+            return [int]$parts[1]
+        }
+    }
+
+    $match = [regex]::Match($version, "^\d+")
+    if ($match.Success) {
+        return [int]$match.Value
+    }
+    return $null
+}
+
+function Find-Jdk {
+    param(
+        [Parameter(Mandatory = $true)]
+        [int]$MinimumMajor
+    )
+
+    if ($env:JAVA_HOME) {
+        $javaHomePackage = Join-Path $env:JAVA_HOME "bin\jpackage.exe"
+        $javaHomeMajor = Get-JdkMajorVersion -JavaHome $env:JAVA_HOME
+        if ((Test-Path -LiteralPath $javaHomePackage) -and
+            $javaHomeMajor -and
+            $javaHomeMajor -ge $MinimumMajor) {
+            return [pscustomobject]@{
+                Home = (Resolve-Path -LiteralPath $env:JAVA_HOME).Path
+                Major = $javaHomeMajor
+            }
+        }
+    }
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $roots = @(
+        (Join-Path $env:USERPROFILE ".jdks"),
+        "C:\Program Files\Java",
+        "C:\Program Files\Eclipse Adoptium",
+        "C:\Program Files\Microsoft"
+    )
+
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) {
+            continue
+        }
+        $candidates.Add($root)
+        Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { $candidates.Add($_.FullName) }
+    }
+
+    $valid = foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        $jpackage = Join-Path $candidate "bin\jpackage.exe"
+        if (Test-Path -LiteralPath $jpackage) {
+            $major = Get-JdkMajorVersion -JavaHome $candidate
+            if ($major -and $major -ge $MinimumMajor) {
+                [pscustomobject]@{
+                    Home = (Resolve-Path -LiteralPath $candidate).Path
+                    Major = $major
+                }
+            }
+        }
+    }
+
+    $selected = $valid | Sort-Object Major, Home -Descending | Select-Object -First 1
+    if (-not $selected) {
+        throw "No JDK $MinimumMajor+ with jpackage.exe found. Install JDK 21 or set JAVA_HOME to a valid JDK directory."
+    }
+    return $selected
+}
+
+$jdk = Find-Jdk -MinimumMajor 21
+$env:JAVA_HOME = $jdk.Home
+$jpackage = Join-Path $jdk.Home "bin\jpackage.exe"
+Write-Host "Using JAVA_HOME: $($jdk.Home)"
+Write-Host "Using jpackage: $jpackage"
+
 if ([string]::IsNullOrWhiteSpace($BackendJar)) {
     $BackendJar = Join-Path $ProjectRoot "target\qq-robot-1.0.0.jar"
 }
@@ -99,29 +194,6 @@ if (Test-Path -LiteralPath $NapCatZip) {
 } else {
     Write-Warning "NapCat.Shell.Windows.OneKey.zip not found. The installer will not include bundled NapCat."
 }
-
-$jpackage = Find-Executable -Name "jpackage.exe" -CandidateRoots @(
-    (Join-Path $env:USERPROFILE ".jdks"),
-    "C:\Program Files\Java",
-    "C:\Program Files\Eclipse Adoptium",
-    "C:\Program Files\Microsoft"
-)
-
-if (-not $jpackage) {
-    throw @"
-jpackage.exe was not found.
-
-The launcher jar and jpackage input directory are ready, but Windows installer packaging needs JDK 14+ with jpackage.
-
-Options:
-1. Install JDK 21 and set JAVA_HOME to the JDK directory.
-2. Temporarily run: `$env:JAVA_HOME="C:\Users\Administrator\.jdks\ms-21.0.11"
-3. Add the JDK bin directory to PATH.
-4. For a runnable folder instead of an installer, run: .\package-windows.ps1 -PackageType app-image
-"@
-}
-
-Write-Host "Using jpackage: $jpackage"
 
 if (($PackageType -eq "exe" -or $PackageType -eq "msi") -and -not (Test-WixAvailable)) {
     throw @"

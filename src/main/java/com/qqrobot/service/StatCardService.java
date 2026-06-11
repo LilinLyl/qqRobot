@@ -37,7 +37,7 @@ public class StatCardService {
         Graphics2D g = image.createGraphics();
         try {
             render(g, width, height, title, label, stats, recentRecords, recentCount);
-            Path outputDir = Paths.get("target", "stat-cards").toAbsolutePath().normalize();
+            Path outputDir = resolveOutputDir();
             Files.createDirectories(outputDir);
             Path output = outputDir.resolve("stat-card-" + System.currentTimeMillis() + ".png");
             ImageIO.write(image, "png", output.toFile());
@@ -51,6 +51,18 @@ public class StatCardService {
         } finally {
             g.dispose();
         }
+    }
+
+    /**
+     * 启动器启动后端时会传 -Dqqrobot.runtime.dir 指向用户数据目录，
+     * 优先把战绩卡写到该目录下，避免散落在工作目录的 target 里。
+     */
+    private Path resolveOutputDir() {
+        String runtimeDir = System.getProperty("qqrobot.runtime.dir");
+        if (runtimeDir != null && !runtimeDir.trim().isEmpty()) {
+            return Paths.get(runtimeDir.trim(), "stat-cards").toAbsolutePath().normalize();
+        }
+        return Paths.get("target", "stat-cards").toAbsolutePath().normalize();
     }
 
     private void render(Graphics2D g,
